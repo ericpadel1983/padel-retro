@@ -8,13 +8,17 @@ const app = express();
 const server = createServer(app);
 
 const io = new Server(server, {
-  cors: {
-    origin: "*",
-    methods: ["GET", "POST"]
-  }
+  cors: { origin: "*", methods: ["GET", "POST"] }
 });
 
 const rooms = new Map();
+
+const COURT = {
+  minX: 45,
+  maxX: 955,
+  minY: 45,
+  maxY: 555
+};
 
 app.get("/", (req, res) => {
   res.send("Padel Retro Online - Servidor funcionando.");
@@ -23,6 +27,7 @@ app.get("/", (req, res) => {
 app.get("/health", (req, res) => {
   res.json({
     ok: true,
+    game: "Padel Retro Online",
     rooms: rooms.size,
     connections: io.engine.clientsCount
   });
@@ -81,9 +86,13 @@ function resetBall(room) {
   room.ball = {
     x: room.serverTeam === "blue" ? 300 : 700,
     y: 300,
+    z: 15,
     vx: 0,
     vy: 0,
-    moving: false
+    vz: 0,
+    moving: false,
+    bounces: 0,
+    lastHitTeam: null
   };
 }
 
@@ -143,7 +152,6 @@ function joinPlayer(socket, code) {
   socket.data.roomCode = code;
 
   console.log("JUGADOR ENTRA:", socket.id, code);
-
   updateRoom(code);
 }
 
@@ -191,18 +199,13 @@ io.on("connection", socket => {
     const room = {
       players: [],
       started: false,
-      ball: {
-        x: 300,
-        y: 300,
-        vx: 0,
-        vy: 0,
-        moving: false
-      },
+      ball: {},
       score: [0, 0],
       serverTeam: "blue"
     };
 
     rooms.set(code, room);
+    resetBall(room);
     joinPlayer(socket, code);
 
     console.log("SALA CREADA:", code);
@@ -275,28 +278,44 @@ io.on("connection", socket => {
     };
   });
 
-  socket.on("player-hit", (callback) => {
+  socket.on("player-hit", callback => {
     const room = rooms.get(socket.data.roomCode);
 
     if (!room || !room.started) {
-      return callback?.({ ok: false, message: "Partida no iniciada." });
+      return callback?.({
+        ok: false,
+        message: "Partida no iniciada."
+      });
     }
 
     const player = room.players.find(p => p.id === socket.id);
     if (!player) {
-      return callback?.({ ok: false, message: "Jugador no encontrado." });
+      return callback?.({
+        ok: false,
+        message: "Jugador no encontrado."
+      });
     }
 
     const ball = room.ball;
-    const distance = Math.hypot(ball.x - player.x, ball.y - player.y);
+    const distance = Math.hypot(
+      ball.x - player.x,
+      ball.y - player.y
+    );
+
     const limit = ball.moving ? 90 : 150;
 
     if (!ball.moving && player.team !== room.serverTeam) {
-      return callback?.({ ok: false, message: "Es el turno de saque de la otra pareja." });
+      return callback?.({
+        ok: false,
+        message: "Es el turno de saque de la otra pareja."
+      });
     }
 
     if (distance > limit) {
-      return callback?.({ ok: false, message: "Acércate a la pelota para golpearla." });
+      return callback?.({
+        ok: false,
+        message: "Acércate a la pelota para golpearla."
+      });
     }
 
     const direction = player.team === "blue" ? 1 : -1;
@@ -304,11 +323,21 @@ io.on("connection", socket => {
     ball.vx = direction * 9;
     ball.vy = Math.max(
       -6,
-      Math.min(6, (ball.y - player.y) * 0.09 + player.input.y * 2)
+      Math.min(6,
+        (ball.y - player.y) * 0.09 + player.input.y * 2
+      )
     );
+
+    // Impulso vertical de la pelota
+    ball.z = 18;
+    ball.vz = 6.5;
+
+    // Un golpe nuevo inicia el contador de botes
+    ball.bounces = 0;
+    ball.lastHitTeam = player.team;
     ball.moving = true;
 
-    console.log("GOLPE:", player.team, "SALA:", socket.data.roomCode);
+    console.log("GOLPE:", player.team, socket.data.roomCode);
 
     callback?.({ ok: true });
     broadcastState(socket.data.roomCode);
@@ -322,42 +351,76 @@ io.on("connection", socket => {
   });
 });
 
+// FÍSICA DEL PARTIDO: 20 ACTUALIZACIONES POR SEGUNDO
 setInterval(() => {
   for (const [code, room] of rooms) {
     if (!room.started) continue;
 
     for (const player of room.players) {
-      player.x = Math.max(45, Math.min(955,
-        player.x + player.input.x * 4
-      ));
+      player.x = Math.max(
+        COURT.minX,
+        Math.min(COURT.maxX, player.x + player.input.x * 4)
+      );
 
-      player.y = Math.max(45, Math.min(555,
-        player.y + player.input.y * 4
-      ));
+      player.y = Math.max(
+        COURT.minY,
+        Math.min(COURT.maxY, player.y + player.input.y * 4)
+      );
     }
 
     const ball = room.ball;
 
     if (ball.moving) {
+      // Movimiento horizontal
       ball.x += ball.vx;
       ball.y += ball.vy;
 
-      // Rebote en las paredes laterales
-      if (ball.y <= 45) {
-        ball.y = 45;
+      // Movimiento vertical 3D
+      ball.z += ball.vz;
+      ball.vz -= 0.42;
+
+      // Pared de fondo: rebote
+      if (ball.x <= COURT.minX) {
+        ball.x = COURT.minX;
+        ball.vx = Math.abs(ball.vx);
+      }
+
+      if (ball.x >= COURT.maxX) {
+        ball.x = COURT.maxX;
+        ball.vx = -Math.abs(ball.vx);
+      }
+
+      // Paredes laterales
+      if (ball.y <= COURT.minY) {
+        ball.y = COURT.minY;
         ball.vy = Math.abs(ball.vy);
       }
 
-      if (ball.y >= 555) {
-        ball.y = 555;
+      if (ball.y >= COURT.maxY) {
+        ball.y = COURT.maxY;
         ball.vy = -Math.abs(ball.vy);
       }
 
-      // La pelota sale por el fondo de la pista
-      if (ball.x >= 975) {
-        scorePoint(room, code, "blue");
-      } else if (ball.x <= 25) {
-        scorePoint(room, code, "red");
+      // CONTACTO CON EL SUELO
+      if (ball.z <= 0) {
+        ball.z = 0;
+
+        if (ball.bounces === 0) {
+          // Primer bote: continúa el juego
+          ball.bounces = 1;
+          ball.vz = 7.5;
+
+          console.log("PRIMER BOTE:", code);
+        } else {
+          // Segundo bote: punto para la pareja contraria
+          const winner =
+            ball.lastHitTeam === "blue" ? "red" : "blue";
+
+          console.log("SEGUNDO BOTE: PUNTO", winner, code);
+
+          scorePoint(room, code, winner);
+          continue;
+        }
       }
     }
 
