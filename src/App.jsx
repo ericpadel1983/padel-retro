@@ -8,6 +8,7 @@ export default function App() {
   const canvasRef = useRef(null);
   const socketRef = useRef(null);
   const joystickRef = useRef(null);
+
   const [connected, setConnected] = useState(false);
   const [roomCode, setRoomCode] = useState("");
   const [inputCode, setInputCode] = useState("");
@@ -74,9 +75,11 @@ export default function App() {
     };
   }, []);
 
-  // PROYECCIÓN DE LA PISTA EN 3D
+  // PERSPECTIVA CORREGIDA:
+  // x=955 queda abajo, cerca de nuestra cámara.
+  // x=45 queda arriba, al fondo de la pista.
   function project(x, y, z = 0) {
-    const depth = Math.max(0, Math.min(1, (x - 45) / 910));
+    const depth = Math.max(0, Math.min(1, (955 - x) / 910));
     const scale = 0.62 + depth * 0.38;
 
     return {
@@ -103,12 +106,13 @@ export default function App() {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
+    // ESQUINAS: A-B al fondo, C-D cerca de nosotros
     const A = project(45, 25);
     const B = project(45, 575);
     const C = project(955, 575);
     const D = project(955, 25);
 
-    // SUELO DE LA PISTA
+    // SUELO
     ctx.beginPath();
     ctx.moveTo(A.x, A.y);
     ctx.lineTo(B.x, B.y);
@@ -122,15 +126,14 @@ export default function App() {
     ctx.fillStyle = court;
     ctx.fill();
 
-    // SOMBRAS LATERALES
     ctx.strokeStyle = "#b4e6f0";
     ctx.lineWidth = 12;
     ctx.globalAlpha = 0.22;
     ctx.stroke();
     ctx.globalAlpha = 1;
 
-    // PAREDES DE CRISTAL
-    function drawGlass(p1, p2) {
+    // CRISTALES
+    function drawGlass(p1, p2, opacity = 0.12) {
       ctx.beginPath();
       ctx.moveTo(p1.x, p1.y);
       ctx.lineTo(p2.x, p2.y);
@@ -139,7 +142,7 @@ export default function App() {
       ctx.closePath();
 
       const glass = ctx.createLinearGradient(0, 0, 0, 150);
-      glass.addColorStop(0, "rgba(130,220,245,0.12)");
+      glass.addColorStop(0, `rgba(130,220,245,${opacity})`);
       glass.addColorStop(1, "rgba(180,240,255,0.02)");
       ctx.fillStyle = glass;
       ctx.fill();
@@ -149,8 +152,13 @@ export default function App() {
       ctx.stroke();
     }
 
-    drawGlass(A, B);
-    drawGlass(D, C);
+    // Pared del fondo y pared del extremo cercano
+    drawGlass(A, B, 0.16);
+    drawGlass(D, C, 0.10);
+
+    // Laterales largos de la pista
+    drawGlass(A, D, 0.08);
+    drawGlass(B, C, 0.08);
 
     // LÍNEAS DE LA PISTA
     function line(x1, y1, x2, y2, color = "white", width = 4) {
@@ -175,7 +183,7 @@ export default function App() {
     line(500, 25, 500, 170, "#ffffff", 3);
     line(500, 430, 500, 575, "#ffffff", 3);
 
-    // RED CENTRAL EN PERSPECTIVA
+    // RED CENTRAL
     const N1 = project(500, 25);
     const N2 = project(500, 575);
 
@@ -192,20 +200,23 @@ export default function App() {
     for (let i = 0; i <= 20; i++) {
       const yy = 25 + i * 27.5;
       const p = project(500, yy);
+
       ctx.beginPath();
       ctx.moveTo(p.x, p.y);
       ctx.lineTo(p.x, p.y - 14);
       ctx.stroke();
     }
 
-    // JUGADORES 3D
+    // JUGADORES
     players.forEach((player, index) => {
       const p = project(player.x, player.y);
 
       // Sombra
       ctx.beginPath();
       ctx.ellipse(
-        p.x, p.y + 7, 20 * p.scale, 8 * p.scale, 0, 0, Math.PI * 2
+        p.x, p.y + 7,
+        20 * p.scale, 8 * p.scale,
+        0, 0, Math.PI * 2
       );
       ctx.fillStyle = "rgba(0,0,0,0.35)";
       ctx.fill();
@@ -234,7 +245,11 @@ export default function App() {
       ctx.fillStyle = "white";
       ctx.font = "bold 15px Arial";
       ctx.textAlign = "center";
-      ctx.fillText(player.name || `J${index + 1}`, p.x, p.y - 35);
+      ctx.fillText(
+        player.name || `J${index + 1}`,
+        p.x,
+        p.y - 35
+      );
     });
 
     // PELOTA 3D
@@ -245,10 +260,9 @@ export default function App() {
 
       const ground = project(bx, by, 0);
       const actual = project(bx, by, bz);
-
       const radius = 9 * ground.scale;
 
-      // SOMBRA: cuanto más sube la pelota, más difusa
+      // Sombra de la pelota
       ctx.beginPath();
       ctx.ellipse(
         ground.x,
@@ -261,7 +275,7 @@ export default function App() {
       ctx.fillStyle = `rgba(0,0,0,${Math.max(0.08, 0.35 - bz * 0.012)})`;
       ctx.fill();
 
-      // Estela de movimiento
+      // Estela
       if (ball.moving) {
         ctx.beginPath();
         ctx.arc(actual.x, actual.y, radius * 1.6, 0, Math.PI * 2);
@@ -269,7 +283,7 @@ export default function App() {
         ctx.fill();
       }
 
-      // Esfera con iluminación
+      // Esfera
       const sphere = ctx.createRadialGradient(
         actual.x - radius * 0.35,
         actual.y - radius * 0.45,
@@ -314,6 +328,7 @@ export default function App() {
       setNotice("Espera a que se conecte el servidor.");
       return;
     }
+
     socketRef.current.emit("create-room");
     setNotice("Creando sala...");
   }
@@ -353,9 +368,11 @@ export default function App() {
     if (!joystickRef.current || !socketRef.current || !roomCode) return;
 
     const rect = joystickRef.current.getBoundingClientRect();
+
     const x = Math.max(-1, Math.min(1,
       (event.clientX - rect.left - rect.width / 2) / (rect.width / 2)
     ));
+
     const y = Math.max(-1, Math.min(1,
       (event.clientY - rect.top - rect.height / 2) / (rect.height / 2)
     ));
@@ -413,8 +430,11 @@ export default function App() {
 
         {!roomCode ? (
           <>
-            <button onClick={createRoom} disabled={!connected}
-              style={{ ...buttonStyle, background: "#f4ed35" }}>
+            <button
+              onClick={createRoom}
+              disabled={!connected}
+              style={{ ...buttonStyle, background: "#f4ed35" }}
+            >
               CREAR PARTIDA
             </button>
 
@@ -435,19 +455,40 @@ export default function App() {
                   fontSize: 16
                 }}
               />
-              <button onClick={joinRoom} disabled={!connected}
-                style={{ ...buttonStyle, background: "#258cff", color: "white" }}>
+
+              <button
+                onClick={joinRoom}
+                disabled={!connected}
+                style={{
+                  ...buttonStyle,
+                  background: "#258cff",
+                  color: "white"
+                }}
+              >
                 ENTRAR
               </button>
             </div>
           </>
         ) : (
           <>
-            <h2>Sala: <span style={{ color: "#f4ed35" }}>{roomCode}</span></h2>
+            <h2>
+              Sala: <span style={{ color: "#f4ed35" }}>{roomCode}</span>
+            </h2>
             <p>Jugadores: {players.length} / 4</p>
-            <p>{started ? "🏆 PARTIDA EN JUEGO" : "Esperando a los 4 jugadores..."}</p>
-            <button onClick={leaveRoom}
-              style={{ ...buttonStyle, background: "#b83232", color: "white" }}>
+            <p>
+              {started
+                ? "🏆 PARTIDA EN JUEGO"
+                : "Esperando a los 4 jugadores..."}
+            </p>
+
+            <button
+              onClick={leaveRoom}
+              style={{
+                ...buttonStyle,
+                background: "#b83232",
+                color: "white"
+              }}
+            >
               SALIR DE LA SALA
             </button>
           </>
@@ -464,8 +505,12 @@ export default function App() {
             fontWeight: "bold",
             margin: 12
           }}>
-            <span style={{ color: "#258cff" }}>AZUL {score[0] ?? 0}</span>
-            <span style={{ color: "#ff4949" }}>ROJO {score[1] ?? 0}</span>
+            <span style={{ color: "#258cff" }}>
+              AZUL {score[0] ?? 0}
+            </span>
+            <span style={{ color: "#ff4949" }}>
+              ROJO {score[1] ?? 0}
+            </span>
           </div>
 
           <canvas
@@ -495,6 +540,7 @@ export default function App() {
             }}>
               <div>
                 <p style={{ fontWeight: "bold" }}>JOYSTICK</p>
+
                 <div
                   ref={joystickRef}
                   onPointerDown={e => {
