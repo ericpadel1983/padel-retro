@@ -78,16 +78,22 @@ export default function App() {
   // PERSPECTIVA CORREGIDA:
   // x=955 queda abajo, cerca de nuestra cámara.
   // x=45 queda arriba, al fondo de la pista.
-  function project(x, y, z = 0) {
-    const depth = Math.max(0, Math.min(1, (955 - x) / 910));
-    const scale = 0.62 + depth * 0.38;
+  
+function project(x, y, z = 0) {
+  // x=45: nuestro lado, cerca de la cámara.
+  // x=955: lado rival, al fondo.
+  const depth = Math.max(0, Math.min(1, (x - 45) / 910));
 
-    return {
-      x: 500 + (y - 300) * 1.45 * scale,
-      y: 555 - depth * 450 - z * 1.4,
-      scale
-    };
-  }
+  // Los objetos cercanos se ven más grandes.
+  const scale = 1 - depth * 0.42;
+
+  return {
+    x: 500 + (y - 300) * 1.75 * scale,
+    y: 555 - depth * 440 - z * 1.4,
+    scale
+  };
+}
+
 
   useEffect(() => {
     const canvas = canvasRef.current;
